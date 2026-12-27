@@ -12,7 +12,7 @@ type
     Stage: TAnalysisStage;
     Candidate: TMorphModel;
     CompletedRegions: TArray<TMorphRegion>;
-    HasCandidate, CodexCandidate: Boolean;
+    HasCandidate: Boolean;
     Error: string;
   end;
 
@@ -24,7 +24,7 @@ type
     FGuard: TCriticalSection;
     FUpdate: TAnalysisUpdate;
     procedure SetStage(Stage: TAnalysisStage);
-    procedure Publish(const Candidate: TMorphModel; IsCodex: Boolean);
+    procedure Publish(const Candidate: TMorphModel);
     procedure PublishRegion(const Region: TMorphRegion);
   protected
     procedure Execute; override;
@@ -118,12 +118,11 @@ begin
   end;
 end;
 
-procedure TMorphAnalysisTask.Publish(const Candidate: TMorphModel; IsCodex: Boolean);
+procedure TMorphAnalysisTask.Publish(const Candidate: TMorphModel);
 begin
   FGuard.Acquire;
   try
     FUpdate.Candidate := Candidate;
-    FUpdate.CodexCandidate := IsCodex;
     FUpdate.HasCandidate := True;
   finally
     FGuard.Release;
@@ -167,7 +166,7 @@ begin
       M := DetectMorphing(FImages, False);
       if (Length(M.Regions) > 0) and not Terminated then
       begin
-        if FLocalPreview then Publish(M, False);
+        if FLocalPreview then Publish(M);
         Reported := 0;
         if (FExe = '') and (Length(M.Regions) >= 6) then
         begin
@@ -182,7 +181,7 @@ begin
               PublishRegion(M.Regions[RegionIndex]);
               Reported := RegionIndex + 1;
             end);
-          if not Terminated then Publish(M, False);
+          if not Terminated then Publish(M);
         end;
         // A fallback shape or the preliminary pass before Codex has no refinement step.
         if not Terminated then
@@ -201,7 +200,7 @@ begin
         begin
           if Detail.Poll(M) then
           begin
-            if not Terminated then Publish(M, True);
+            if not Terminated then Publish(M);
             Break;
           end;
           Sleep(50);

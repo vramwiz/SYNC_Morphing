@@ -9,7 +9,6 @@
 # Copyright (c) 2026 VRAMの魔術師 / SPDX-License-Identifier: GPL-3.0-only
 $ErrorActionPreference = 'Stop'
 $packageName = 'SYNC_Morphing'
-$releaseVersion = 'v1.0.0'
 $projectDir = Split-Path -Parent $PSScriptRoot
 
 function Get-FileSHA256([string]$Path) {
@@ -81,19 +80,20 @@ try {
         $copyEntry[0].to -cne "{pluginsDir}/$packageName") {
         throw 'The catalog install paths must match the ZIP root and plugin directory.'
     }
-    if (@($entry.version).Count -ne 1 -or $entry.version[0].version -cne $releaseVersion) {
-        throw 'The initial Morphing catalog must contain only v1.0.0.'
+    $versions = @($entry.version)
+    if ($versions.Count -eq 0) {
+        throw 'The catalog must contain at least one release version.'
     }
-    $version = $entry.version[0]
-    $publicVersion = $releaseVersion.Substring(1)
+    $version = $versions[-1]
     $releaseDate = [datetime]::MinValue
-    if ([string]::IsNullOrWhiteSpace($version.version) -or
-        @($entry.version | Where-Object version -ceq $version.version).Count -ne 1 -or
+    if ($version.version -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or
+        @($versions | Where-Object version -ceq $version.version).Count -ne 1 -or
         -not [datetime]::TryParseExact($version.release_date, 'yyyy-MM-dd',
             [Globalization.CultureInfo]::InvariantCulture,
             [Globalization.DateTimeStyles]::None, [ref]$releaseDate)) {
-        throw 'The last catalog version must have a unique name and a valid yyyy-MM-dd release date.'
+        throw 'The last catalog version must have a unique vMAJOR.MINOR.PATCH name and a valid yyyy-MM-dd release date.'
     }
+    $publicVersion = $version.version.Substring(1)
     if ($releaseDate.Year -lt 1980 -or $releaseDate.Year -gt 2107) {
         throw 'The release date must be within the ZIP timestamp range (1980-2107).'
     }

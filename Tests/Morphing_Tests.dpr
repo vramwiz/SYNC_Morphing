@@ -17,7 +17,7 @@ type
   TRequired = function: Cardinal; cdecl;
   TInitialize = function(Version: Cardinal): Byte; cdecl;
   TUninitialize = procedure; cdecl;
-  TAnalysisTest = (atNone, atLocal, atCodex, atCodexCancel);
+  TAnalysisTest = (atNone, atLocal, atLocalBeforeRefresh, atCodex, atCodexCancel);
   TControlAccess = class(TWinControl);
   TFontFixture = class(TMorphWindow)
   public
@@ -1049,6 +1049,15 @@ begin
     GetCurrentProcessId, 0));
 end;
 
+procedure CheckNoCandidateCommands(Popup: TPopupMenu);
+var
+  I: Integer;
+begin
+  for I := 0 to Popup.Items.Count - 1 do
+    Check((Popup.Items[I].Caption <> '判定結果を適用') and
+      (Popup.Items[I].Caption <> '判定結果を破棄'), 'candidate commands are absent');
+end;
+
 function CheckContextMenu(Window: HWND; Data: LPARAM): BOOL; stdcall;
 var
   Control: TControlAccess;
@@ -1060,6 +1069,7 @@ begin
   if (Control = nil) or ((Control.ClassName <> 'TMorphViewport') and (Control.ClassName <> 'TListBox')) then Exit;
   Popup := Control.PopupMenu;
   if Popup = nil then Exit;
+  CheckNoCandidateCommands(Popup);
   for I := 0 to Popup.Items.Count - 1 do
     if (Popup.Items[I].Caption = '自動判定') and
       (Popup.Items[I].ShortCut = ShortCut(Ord('D'), [ssCtrl])) then
@@ -1257,10 +1267,13 @@ end;
 procedure VerifyLayout(Window: HWND);
 var
   Original, Suggested: TRect;
-  DPI: Integer;
+  DPI, I: Integer;
+  Bar: TToolBar;
 begin
   GetWindowRect(Window, Original);
   CaptureLayout(Window, Snapshot, GetDpiForWindow(Window));
+  Bar := EditorMenuBar(Window);
+  for I := 0 to Bar.ButtonCount - 1 do CheckNoCandidateCommands(Bar.Buttons[I].DropdownMenu);
   EnumChildWindows(Window, @CheckContextMenu, 0);
   if not HasSwitch('dpi-ui') then Exit;
   Writeln('Editor monitor DPI: ', GetDpiForWindow(Window));
@@ -1424,7 +1437,7 @@ begin
     except
       on E: Exception do LayoutError := E.Message;
     end;
-  if ChangeMesh then
+  if ChangeMesh and (AnalysisTest = atNone) then
   begin
     ChangeMesh := False;
     if ((Data = 1) and not InvokeMenu(Window, 'メッシュを表示', 'Ctrl+M')) or
@@ -1437,7 +1450,7 @@ begin
   if DragPartPoint then EnumChildWindows(Window, @DragPointInSourceA, 0);
   Started := True;
   case AnalysisTest of
-    atLocal: Started := InvokeMenu(Window, '自動判定', 'Ctrl+D');
+    atLocal, atLocalBeforeRefresh: Started := InvokeMenu(Window, '自動判定', 'Ctrl+D');
     atCodex, atCodexCancel:
       begin
         SetTimer(Window, 100, 90000, @CodexTestTimeout);
@@ -1448,6 +1461,14 @@ begin
   begin
     Check(string(StatusLabel.Caption).StartsWith('輪郭とパーツを判定中') and (RegionList.Items.Count = 0) and
       AnalysisLineVisible(Activity, RegionList), 'analysis clears the old list and shows a line spanning the list');
+    if AnalysisTest = atLocalBeforeRefresh then
+    begin
+      // Let the worker finish the small fixtures while this callback keeps the UI timer from firing.
+      Sleep(750);
+      SendMessage(Window, WM_SYSCOMMAND, SC_CLOSE, 0);
+      CommandFound := True;
+      Exit(False);
+    end;
     AwaitAnalysis := AnalysisTest;
     AnalysisTest := atNone;
     AwaitDeadline := GetTickCount64 + 7000;
@@ -1657,8 +1678,10 @@ begin
       RunEditor(Settings, Edit, False, True, atLocal);
       Check((SaveCalls = 3) and ReadModel(string(Saved)).Regions[0].AutoGrid, 'WM_CLOSE adopts the candidate');
       Saved := UTF8String(JSON);
-      RunEditor(Settings, Edit, False, False, atLocal, True);
-      Check((SaveCalls = 4) and ReadModel(string(Saved)).Regions[0].AutoGrid, 'system window close adopts the candidate');
+      RunEditor(Settings, Edit, True, False, atLocal, True);
+      Edited := ReadModel(string(Saved));
+      Check((SaveCalls = 4) and Edited.Regions[0].AutoGrid and (Edited.ShowMesh <> M.ShowMesh),
+        'system window close saves both the analysis result and subsequent edits');
       if HasSwitch('codex-ui') then
       begin
         Saved := UTF8String(JSON);
@@ -1670,6 +1693,10 @@ begin
         Check((SaveCalls = 4) and (Saved = UTF8String(JSON)),
           'cancelling a pending Codex inference keeps the last available settings');
       end;
+      Saved := UTF8String(JSON);
+      RunEditor(Settings, Edit, False, False, atLocalBeforeRefresh, True);
+      Check((SaveCalls = 5) and ReadModel(string(Saved)).Regions[0].AutoGrid,
+        'system window close adopts an analysis result published before the next preview tick');
       Saved := UTF8String(JSON);
       RunEditor(Settings, Edit, False, True, atNone, False, True);
       Edited := ReadModel(string(Saved));

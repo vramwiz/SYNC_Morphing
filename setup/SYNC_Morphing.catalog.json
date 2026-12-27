@@ -90,6 +90,16 @@
                                              "XXH3_128":  "ef7ac8d9c276da522582ce6ceb29dbe4"
                                          }
                                      ]
+                        },
+                        {
+                            "version":  "v1.0.1",
+                            "release_date":  "2026-12-27",
+                            "file":  [
+                                         {
+                                             "path":  "{pluginsDir}/SYNC_Morphing/SYNC_Morphing.auf2",
+                                             "XXH3_128":  "c4f3b9d8e92dd4f6e70afaaff47b479d"
+                                         }
+                                     ]
                         }
                     ]
     }

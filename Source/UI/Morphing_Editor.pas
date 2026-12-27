@@ -29,7 +29,7 @@ type
     FAnalysis: TMorphAnalysisTask;
     FAnalysisStarted: UInt64;
     FResumeRegion: Integer;
-    FOriginalCandidate: string;
+    FModelOnOpen, FSavedJSON: string;
     FStatus, FSubjects, FPercent, FRegionsHeading: TLabel;
     FAnalysisActivity: TPaintBox;
     FLeft, FSourceHost, FA, FB, FMain, FPreviewHost, FPreviewBar: TPanel;
@@ -38,7 +38,7 @@ type
     FTimer: TTimer;
     FKeyMenu: TMenuItem;
     FViewportMenu, FRegionMenu: TPopupMenu;
-    FLocalAnalyze, FAnalyze, FApply, FDiscard, FUndoAction, FRedoAction, FMeshAction: TAction;
+    FLocalAnalyze, FAnalyze, FUndoAction, FRedoAction, FMeshAction: TAction;
     FPointMode, FOutlineMode, FDeleteAction: TAction;
     FView: array[TImageSide] of TMorphViewport;
     FPreview: TMorphViewport;
@@ -47,7 +47,7 @@ type
     FDragView, FActiveView: TMorphViewport;
     FDragStart: TPoint;
     FDirty, FMasksDirty, FPreviewDirty, FDragging, FRelink, FSyncing, FRepairNeeded: Boolean;
-    FContourMode, FInitialAuto, FInitialAnalysis, FDiscardChanges: Boolean;
+    FContourMode, FAnalysisHasResult, FDiscardChanges: Boolean;
     function Region: Integer;
     function Editable: Boolean;
     procedure Layout(Sender: TObject);
@@ -62,7 +62,6 @@ type
     procedure WMGetMinMaxInfo(var Message: TWMGetMinMaxInfo); message WM_GETMINMAXINFO;
     procedure Status(const Text: string);
     procedure Remember;
-    procedure Capture(const JSON: string);
     procedure RefreshLists(Selected: Integer);
     procedure ChangeGeometry(Masks: Boolean);
     procedure Prepare;
@@ -72,9 +71,7 @@ type
     procedure TimerTick(Sender: TObject);
     procedure ToggleMesh(Sender: TObject);
     procedure AnalysisClick(Sender: TObject);
-    procedure AcceptCandidate(Sender: TObject);
-    procedure RejectCandidate(Sender: TObject);
-    procedure StartCandidate(const M: TMorphModel; const Source: string);
+    procedure ApplyAnalysisModel(const M: TMorphModel);
     procedure UndoClick(Sender: TObject);
     procedure RedoClick(Sender: TObject);
     procedure RegionClick(Sender: TObject);
@@ -196,11 +193,7 @@ begin
 
   FLocalAnalyze := Command('自動判定', LocalAnalysisClick, Ord('D'), [ssCtrl]);
   FAnalyze := Command('Codexで詳細判定…', AnalysisClick, Ord('D'), [ssCtrl, ssShift]);
-  FApply := Command('判定結果を適用', AcceptCandidate, VK_RETURN, [ssCtrl, ssShift]);
-  FDiscard := Command('判定結果を破棄', RejectCandidate);
-  FApply.Enabled := False;
-  FDiscard.Enabled := False;
-  AddCommands(Heading('判定(&A)'), [FLocalAnalyze, FAnalyze, nil, FApply, FDiscard]);
+  AddCommands(Heading('判定(&A)'), [FLocalAnalyze, FAnalyze]);
 
   FUndoAction := Command('元に戻す', UndoClick, Ord('Z'), [ssCtrl]);
   FRedoAction := Command('やり直す', RedoClick, Ord('Y'), [ssCtrl]);
@@ -234,10 +227,10 @@ begin
   FKeyMenu.Caption := '補正キーに移動';
   M.Add(FKeyMenu);
 
-  AddCommands(FViewportMenu.Items, [FLocalAnalyze, FAnalyze, FApply, FDiscard, nil, FPointMode,
+  AddCommands(FViewportMenu.Items, [FLocalAnalyze, FAnalyze, nil, FPointMode,
     FOutlineMode, Relink, FDeleteAction, nil, FMeshAction, ResetAction, ProgressAction,
     AddKeyAction, RemoveKeyAction, Quality]);
-  AddCommands(FRegionMenu.Items, [FLocalAnalyze, FAnalyze, FApply, FDiscard, nil, AddRegionAction,
+  AddCommands(FRegionMenu.Items, [FLocalAnalyze, FAnalyze, nil, AddRegionAction,
     RegionAction, DeleteRegionAction, SwapAction]);
   // Keep the bar in the client area so the theme cannot change the system frame's hit tests.
   Bar := TToolBar.Create(Self);
@@ -288,6 +281,7 @@ begin
       Failures := E.Message + ' 設定画面を閉じると新しい設定に置き換わります。';
     end;
   end;
+  FModelOnOpen := ModelJSON(FModel);
   Paths[isA] := PathA;
   Paths[isB] := PathB;
   for Side := Low(Side) to High(Side) do
@@ -428,10 +422,7 @@ begin
   RefreshLists(-1);
   if Failures <> '' then Status(Failures)
   else if (JSON = '') and (FImages[isA].Width > 0) and (FImages[isB].Width > 0) then
-  begin
-    FInitialAnalysis := True;
-    BeginAnalysis('', True);
-  end
+    BeginAnalysis('', True)
   else Status('画像や領域を右クリックして操作。閉じると採用、Escで変更を破棄。');
   ChangeGeometry(True);
   FTimer := TTimer.Create(Self);
@@ -490,8 +481,7 @@ end;
 
 function TEditor.Editable: Boolean;
 begin
-  Result := (FAnalysis = nil) and (FOriginalCandidate = '');
-  if not Result and (FAnalysis = nil) then Status('判定結果を表示中です。閉じると採用されます。');
+  Result := FAnalysis = nil;
 end;
 
 procedure TEditor.Status(const Text: string);
@@ -501,18 +491,13 @@ begin
   FStatus.ShowHint := True;
 end;
 
-procedure TEditor.Capture(const JSON: string);
+procedure TEditor.Remember;
 begin
-  if FUndo.Count = 32 then FUndo.Delete(0);
-  FUndo.Add(JSON);
+  FUndo.Add(ModelJSON(FModel));
+  if FUndo.Count > 32 then FUndo.Delete(0);
   FRedo.Clear;
   FUndoAction.Enabled := True;
   FRedoAction.Enabled := False;
-end;
-
-procedure TEditor.Remember;
-begin
-  Capture(ModelJSON(FModel));
 end;
 
 procedure TEditor.ShowProgress;
@@ -652,10 +637,22 @@ end;
 function TEditor.CloseQuery: Boolean;
 begin
   Result := inherited CloseQuery;
+  if not Result or (ModalResult = mrNone) or FDiscardChanges then Exit;
   // VCL normally assigns mrCancel on a window-manager close of a modal form.
-  // Convert that result here, after both system and themed title bar close paths converge.
-  if Result and (ModalResult <> mrNone) and not FDiscardChanges then
+  // Consume any result published since the last preview tick before stopping the worker.
+  try
+    UpdateAnalysis;
+    StopAnalysis;
+    if FRepairNeeded or (ModelJSON(FModel) <> FModelOnOpen) then
+      FSavedJSON := SaveJSON;
     ModalResult := mrOk;
+  except
+    on E: Exception do
+    begin
+      Status('設定を保存できません。' + E.Message);
+      Result := False;
+    end;
+  end;
 end;
 
 procedure TEditor.KeyDown(var Key: Word; Shift: TShiftState);
@@ -693,6 +690,7 @@ procedure TEditor.BeginAnalysis(const Exe: string; LocalPreview: Boolean);
 begin
   FResumeRegion := Region;
   FAnalysisStarted := GetTickCount64;
+  FAnalysisHasResult := False;
   FAnalysis := TMorphAnalysisTask.Create(FImages, Exe, LocalPreview);
   FRegions.Items.Clear;
   FSubjects.Caption := '';
@@ -712,7 +710,6 @@ begin
   FRegionsHeading.Caption := 'パーツ・領域';
   FLocalAnalyze.Caption := '自動判定';
   FAnalyze.Caption := 'Codexで詳細判定…';
-  FInitialAnalysis := False;
   RefreshLists(FResumeRegion);
   RegionClick(Self);
 end;
@@ -725,33 +722,28 @@ var
   Update: TAnalysisUpdate;
   Source, PreviewText, CountLabel: string;
   R: TMorphRegion;
-  Initial: Boolean;
 begin
   if FAnalysis = nil then Exit;
   FAnalysis.ReadUpdate(Update);
   for R in Update.CompletedRegions do FRegions.Items.Add(RegionDescription(R));
-  Initial := FInitialAnalysis;
   if Update.HasCandidate then
   begin
-    if Update.CodexCandidate then Source := 'Codex詳細判定'
-    else Source := '自動判定';
-    StartCandidate(Update.Candidate, Source);
-    if Initial then FInitialAuto := True;
+    if not FAnalysisHasResult then Remember;
+    ApplyAnalysisModel(Update.Candidate);
+    FAnalysisHasResult := True;
+    FResumeRegion := -1;
   end;
   if Update.Stage = asFinished then
   begin
+    if FAnalysis.Exe = '' then Source := '自動判定' else Source := 'Codex詳細判定';
     StopAnalysis;
     if Update.Error <> '' then Status(Update.Error)
-    else if Initial and (FOriginalCandidate <> '') then
-    begin
-      AcceptCandidate(Self);
-      Status(Format('自動判定完了　領域 %d・特徴点 %d。', [Length(FModel.Regions), Length(FModel.Points)]));
-    end
-    else if not Update.HasCandidate and (FOriginalCandidate <> '') then
-      Status('判定完了。閉じると表示中の結果を採用します。');
+    else if FAnalysisHasResult then
+      Status(Format('%s結果　領域 %d・特徴点 %d。閉じると採用されます。',
+        [Source, Length(FModel.Regions), Length(FModel.Points)]));
     Exit;
   end;
-  if FOriginalCandidate <> '' then PreviewText := '。表示中の結果は閉じると採用されます。'
+  if FAnalysisHasResult then PreviewText := '。表示中の結果は閉じると採用されます。'
   else if Length(FModel.Points) > 0 then PreviewText := '。現在の結果を表示しています。'
   else PreviewText := '…';
   if FAnalysis.Exe = '' then CountLabel := '判定済み'
@@ -821,54 +813,17 @@ begin
   end;
 end;
 
-procedure TEditor.StartCandidate(const M: TMorphModel; const Source: string);
+procedure TEditor.ApplyAnalysisModel(const M: TMorphModel);
 begin
-  if FOriginalCandidate = '' then FOriginalCandidate := ModelJSON(FModel);
-  if FAnalysis <> nil then FResumeRegion := -1;
-  FDrag := -1;
-  FDragging := False;
   FModel.Subject := M.Subject;
   FModel.Regions := M.Regions;
   FModel.Points := M.Points;
   FModel.Refinement := M.Refinement;
   FModel.FabricY := M.FabricY;
   FModel.Keys := nil;
-  FVertex := -1;
-  FContour := -1;
-  FRelink := False;
-  FApply.Enabled := True;
-  FDiscard.Enabled := True;
+  RegionClick(Self);
   RefreshLists(-1);
   ChangeGeometry(True);
-  Status(Format('%s結果　領域 %d・特徴点 %d。閉じると採用されます。',
-    [Source, Length(M.Regions), Length(M.Points)]));
-end;
-
-procedure TEditor.AcceptCandidate(Sender: TObject);
-begin
-  if FOriginalCandidate = '' then Exit;
-  if FAnalysis <> nil then StopAnalysis;
-  Capture(FOriginalCandidate);
-  FOriginalCandidate := '';
-  FApply.Enabled := False;
-  FDiscard.Enabled := False;
-  Status('候補を適用しました。「元に戻す」で解析前の編集へ戻せます。');
-end;
-
-procedure TEditor.RejectCandidate(Sender: TObject);
-begin
-  if FOriginalCandidate = '' then Exit;
-  if FAnalysis <> nil then StopAnalysis;
-  FModel := ReadModel(FOriginalCandidate);
-  if Length(FModel.Regions) = 0 then FInitialAuto := False;
-  FOriginalCandidate := '';
-  FApply.Enabled := False;
-  FDiscard.Enabled := False;
-  FVertex := -1;
-  FContour := -1;
-  RefreshLists(-1);
-  ChangeGeometry(True);
-  Status('解析候補を破棄しました。');
 end;
 
 procedure TEditor.UndoClick(Sender: TObject);
@@ -1105,7 +1060,7 @@ var
   Source: TFileStream;
   FromAnalysis: Boolean;
 begin
-  if not Editable or (FAnalysis <> nil) then Exit;
+  if not Editable then Exit;
   D := TOpenDialog.Create(Self);
   try
     D.Filter := 'JSON|*.json';
@@ -1127,10 +1082,10 @@ begin
       Source.Free;
     end;
     M := ReadImportedModel(Text, FromAnalysis);
+    Remember;
     if not FromAnalysis then
     begin
       M.Mesh.Layers := nil;
-      Remember;
       FModel := M;
       RegionClick(Self);
       RefreshLists(-1);
@@ -1138,7 +1093,10 @@ begin
       Status('編集用JSONを読み込みました。');
     end
     else
-      StartCandidate(M, 'JSON');
+    begin
+      ApplyAnalysisModel(M);
+      Status('判定用JSONを読み込みました。閉じると採用されます。');
+    end;
   except
     on E: Exception do Status(E.Message);
   end;
@@ -1425,7 +1383,7 @@ var
   C: TCorrection;
 begin
   FDeleteAction.Enabled := False;
-  if (FActiveView = nil) or (FOriginalCandidate <> '') then Exit;
+  if (FActiveView = nil) or not Editable then Exit;
   if FActiveView = FPreview then
   begin
     if not FModel.ShowMesh or (FVertex = -1) then Exit;
@@ -1697,7 +1655,7 @@ end;
 function EditMorphing(const PathA, PathB: string; var JSON: string): Boolean;
 var
   Form: TEditor;
-  Before, PreviousStyle, PreviousDialogStyle: string;
+  PreviousStyle, PreviousDialogStyle: string;
   PreviousDefault: Boolean;
   Previous: DPI_AWARENESS_CONTEXT;
 begin
@@ -1711,11 +1669,8 @@ begin
     TStyleManager.UseSystemStyleAsDefault := True;
     Form := TEditor.Create(PathA, PathB, JSON);
     try
-      Before := ModelJSON(Form.FModel);
-      Result := Form.ShowModal = mrOK;
-      if not Result then Exit;
-      if not (Form.FRepairNeeded or Form.FInitialAuto) and (ModelJSON(Form.FModel) = Before) then Exit(False);
-      JSON := Form.SaveJSON;
+      Result := (Form.ShowModal = mrOk) and (Form.FSavedJSON <> '');
+      if Result then JSON := Form.FSavedJSON;
     finally
       Form.Free;
     end;

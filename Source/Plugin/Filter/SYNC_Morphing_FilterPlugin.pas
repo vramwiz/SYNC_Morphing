@@ -228,7 +228,7 @@ begin
   if RegisteredVersion <> Version then
   begin
     SetupPluginTable(FILTER_FLAG_VIDEO or FILTER_FLAG_INPUT or FILTER_FLAG_USERDATA,
-      MorphEffectName, 'SYNC', 'モーフィング / SYNC_Morphing v1.0.0', ProcVideo, nil);
+      MorphEffectName, 'SYNC', 'モーフィング / SYNC_Morphing v1.0.1', ProcVideo, nil);
     RegisterMorphParameters(Version);
     GetPluginTable^.Func_Create := CreateSession;
     GetPluginTable^.Func_Destroy := DestroySession;

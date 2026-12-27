@@ -48,12 +48,12 @@
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
         <VerInfo_MajorVer>1</VerInfo_MajorVer>
         <VerInfo_MinorVer>0</VerInfo_MinorVer>
-        <VerInfo_Release>0</VerInfo_Release>
+        <VerInfo_Release>1</VerInfo_Release>
         <VerInfo_Build>0</VerInfo_Build>
         <VerInfo_DLL>true</VerInfo_DLL>
         <VerInfo_Debug>false</VerInfo_Debug>
         <VerInfo_Locale>1041</VerInfo_Locale>
-        <VerInfo_Keys>CompanyName=VRAMの魔術師;FileDescription=モーフィング;FileVersion=1.0.0.0;InternalName=SYNC_Morphing;OriginalFilename=SYNC_Morphing.auf2;ProductName=SYNC_Morphing;ProductVersion=1.0.0;LegalCopyright=Copyright (c) 2026 VRAMの魔術師</VerInfo_Keys>
+        <VerInfo_Keys>CompanyName=VRAMの魔術師;FileDescription=モーフィング;FileVersion=1.0.1.0;InternalName=SYNC_Morphing;OriginalFilename=SYNC_Morphing.auf2;ProductName=SYNC_Morphing;ProductVersion=1.0.1;LegalCopyright=Copyright (c) 2026 VRAMの魔術師</VerInfo_Keys>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1)'!=''">
         <VerInfo_Debug>true</VerInfo_Debug>
